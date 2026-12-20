@@ -1,7 +1,7 @@
 /* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
 (function () {
   'use strict';
-  var VER = '1.1.1';
+  var VER = '1.2.0';
   var KEY = 'smakelijk.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
