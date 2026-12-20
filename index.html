@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smakelijk</title>
+<meta name="description" content="Eigen recepten en weekmenu. Recepten blijven op dit toestel.">
+<meta name="theme-color" content="#2e7d32">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Smakelijk">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><h1 id="title">Smakelijk</h1></header>
+<main id="view" class="view" aria-live="polite"></main>
+<nav class="tabs" id="tabs">
+  <button data-tab="recepten" class="on">Recepten</button>
+  <button data-tab="menu">Menu</button>
+  <button data-tab="meer">Meer</button>
+</nav>
+<section id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></section>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

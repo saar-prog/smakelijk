@@ -1,0 +1,298 @@
+/* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
+(function () {
+  'use strict';
+  var VER = '1.1.0';
+  var KEY = 'smakelijk.v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var view = $('view'), sheet = $('sheet');
+  var DEF_CATS = ['Hoofdgerecht', 'Ontbijt', 'Lunch', 'Soep', 'Salade', 'Bijgerecht', 'Snack', 'Toetje', 'Snel', 'Vegetarisch'];
+
+  var S = load();
+  var tab = 'recepten', q = '', catF = '', weekStart = monday(new Date());
+
+  function load() {
+    var d = {};
+    try { d = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+    d.recipes = d.recipes || [];
+    d.cats = d.cats || DEF_CATS.slice();
+    d.menu = d.menu || {};
+    d.settings = d.settings || {};
+    return d;
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Opslaan lukt niet (geheugen vol?)'); } }
+
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parse(s) { var p = s.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]); }
+  function addDays(d, n) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); return x; }
+  function monday(d) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+  function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+  function recipe(id) { return S.recipes.filter(function (r) { return r.id === id; })[0]; }
+  function toast(t) {
+    var el = $('toast'); el.textContent = t; el.hidden = false;
+    clearTimeout(toast.t); toast.t = setTimeout(function () { el.hidden = true; }, 2800);
+  }
+  function dayLabel(d) { return d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' }); }
+
+  /* ---------- tabs ---------- */
+  $('tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    tab = b.dataset.tab;
+    [].forEach.call($('tabs').children, function (x) { x.classList.toggle('on', x === b); });
+    render();
+  });
+  function render() {
+    $('title').textContent = { recepten: 'Recepten', menu: 'Weekmenu', meer: 'Meer' }[tab];
+    if (tab === 'recepten') renderRecipes(); else if (tab === 'menu') renderMenu(); else renderMore();
+  }
+
+  /* ---------- recepten ---------- */
+  function matches(r) {
+    if (catF === '★') { if (!r.fav) return false; }
+    else if (catF && (r.cats || []).indexOf(catF) < 0) return false;
+    var words = norm(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    var hay = norm([r.title, r.ingredients, r.tags, (r.cats || []).join(' '), r.notes].join(' '));
+    return words.every(function (w) { return hay.indexOf(w) >= 0; });
+  }
+  function renderRecipes() {
+    var chips = ['', '★'].concat(S.cats).map(function (c) {
+      return '<button class="chip' + (catF === c ? ' on' : '') + '" data-c="' + esc(c) + '">' + (c === '' ? 'Alles' : c === '★' ? '★ Favorieten' : esc(c)) + '</button>';
+    }).join('');
+    var list = S.recipes.filter(matches).sort(function (a, b) { return norm(a.title) < norm(b.title) ? -1 : 1; });
+    var html = '<input id="q" type="search" placeholder="Zoek op naam of ingrediënt" value="' + esc(q) + '" autocomplete="off">' +
+      '<div class="chips" id="chips">' + chips + '</div>' +
+      '<div class="row noprint"><button class="btn small accent" id="new">+ Nieuw recept</button><button class="btn small ghost" id="paste">Plakken uit chat</button></div>';
+    if (!S.recipes.length) {
+      html += '<div class="empty"><p class="big">Nog geen recepten</p><p>Plak een recept uit een gesprek met Claude, of typ er zelf een.</p></div>';
+    } else if (!list.length) {
+      html += '<div class="empty"><p class="big">Niets gevonden</p></div>';
+    } else {
+      html += '<div id="list">' + list.map(function (r) {
+        var meta = [(r.cats || []).join(', '), r.time ? r.time + ' min' : ''].filter(Boolean).join(' · ');
+        return '<button class="ride" data-id="' + r.id + '"><div class="l1"><span>' + esc(r.title) + '</span><span>' + (r.fav ? '★' : '') + '</span></div><div class="l2">' + esc(meta) + '</div></button>';
+      }).join('') + '</div>';
+    }
+    view.innerHTML = html;
+    var qi = $('q');
+    qi.addEventListener('input', function () {
+      q = qi.value;
+      var pos = qi.selectionStart; renderRecipes(); var n = $('q'); n.focus(); n.setSelectionRange(pos, pos);
+    });
+    $('chips').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; catF = b.dataset.c; renderRecipes(); });
+    $('new').onclick = function () { editRecipe({}); };
+    $('paste').onclick = pasteSheet;
+    var l = $('list');
+    if (l) l.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) showRecipe(b.dataset.id); });
+  }
+
+  function openSheet(title, body, right) {
+    sheet.innerHTML = '<div class="sheetTop"><button id="sx">Sluiten</button><h2>' + esc(title) + '</h2><span>' + (right || '') + '</span></div><div class="sheetBody">' + body + '</div>';
+    sheet.hidden = false; sheet.scrollTop = 0;
+    $('sx').onclick = closeSheet;
+  }
+  function closeSheet() { sheet.hidden = true; sheet.innerHTML = ''; render(); }
+
+  function showRecipe(id) {
+    var r = recipe(id); if (!r) return;
+    var meta = [(r.cats || []).join(', '), r.time ? r.time + ' min' : '', r.servings ? r.servings + ' personen' : '', r.source ? 'Bron: ' + esc(r.source) : ''].filter(Boolean).join(' · ');
+    var b = '<h2 style="margin:6px 0">' + esc(r.title) + '</h2><p class="muted">' + meta + '</p>' +
+      (r.ingredients ? '<h3>Ingrediënten</h3><div class="card"><pre class="pre">' + esc(r.ingredients) + '</pre></div>' : '') +
+      (r.steps ? '<h3>Bereiding</h3><div class="card"><pre class="pre">' + esc(r.steps) + '</pre></div>' : '') +
+      (r.notes ? '<h3>Notities</h3><div class="card"><pre class="pre">' + esc(r.notes) + '</pre></div>' : '') +
+      '<div class="row"><button class="btn accent" id="tomenu">Op het menu zetten</button></div>' +
+      '<div class="row"><button class="btn ghost" id="fav">' + (r.fav ? '★ Favoriet (tik om weg te halen)' : '☆ Maak favoriet') + '</button></div>' +
+      '<div class="row"><button class="btn ghost" id="ed">Bewerken</button><button class="btn danger" id="del">Verwijderen</button></div>';
+    openSheet('Recept', b);
+    $('fav').onclick = function () { r.fav = !r.fav; save(); showRecipe(id); };
+    $('ed').onclick = function () { editRecipe(r); };
+    $('del').onclick = function () { if (confirm('Dit recept verwijderen?')) { S.recipes = S.recipes.filter(function (x) { return x.id !== id; }); save(); closeSheet(); } };
+    $('tomenu').onclick = function () { pickDay(r); };
+  }
+
+  function editRecipe(r) {
+    var isNew = !r.id;
+    var cats = S.cats.map(function (c) {
+      return '<label class="chk"><input type="checkbox" name="cat" value="' + esc(c) + '"' + ((r.cats || []).indexOf(c) >= 0 ? ' checked' : '') + '> ' + esc(c) + '</label>';
+    }).join('');
+    var b = '<label>Naam</label><input id="f_t" value="' + esc(r.title) + '">' +
+      '<label>Categorieën</label><div>' + cats + '</div>' +
+      '<label>Zoekwoorden (optioneel, bv. pasta, kip, oven)</label><input id="f_g" value="' + esc(r.tags) + '">' +
+      '<div class="row"><div><label>Tijd (min)</label><input id="f_m" inputmode="numeric" value="' + esc(r.time) + '"></div><div><label>Personen</label><input id="f_p" inputmode="numeric" value="' + esc(r.servings) + '"></div></div>' +
+      '<label>Ingrediënten (één per regel)</label><textarea id="f_i" rows="8">' + esc(r.ingredients) + '</textarea>' +
+      '<label>Bereiding</label><textarea id="f_s" rows="8">' + esc(r.steps) + '</textarea>' +
+      '<label>Notities</label><textarea id="f_n" rows="3">' + esc(r.notes) + '</textarea>' +
+      '<label>Bron (bv. Claude weekmenu, oma, website)</label><input id="f_b" value="' + esc(r.source) + '">' +
+      '<div class="row"><button class="btn" id="ok">Opslaan</button></div>';
+    openSheet(isNew ? 'Nieuw recept' : 'Bewerken', b);
+    $('ok').onclick = function () {
+      var t = $('f_t').value.trim();
+      if (!t) { toast('Geef het recept een naam'); return; }
+      var o = isNew ? { id: uid(), created: Date.now() } : r;
+      o.title = t;
+      o.cats = [].map.call(sheet.querySelectorAll('input[name=cat]:checked'), function (x) { return x.value; });
+      o.tags = $('f_g').value.trim(); o.time = $('f_m').value.trim(); o.servings = $('f_p').value.trim();
+      o.ingredients = $('f_i').value.trim(); o.steps = $('f_s').value.trim(); o.notes = $('f_n').value.trim(); o.source = $('f_b').value.trim();
+      if (isNew) S.recipes.push(o);
+      save(); showRecipe(o.id);
+    };
+  }
+
+  /* Plakken: eerste regel = naam; kopjes Ingrediënten / Bereiding worden herkend. */
+  function pasteSheet() {
+    openSheet('Plakken uit chat',
+      '<p class="muted">Plak hier een recept. De eerste regel wordt de naam. Kopjes als "Ingrediënten" en "Bereiding" worden herkend. Je kunt daarna alles nog aanpassen.</p>' +
+      '<textarea id="pt" rows="14" placeholder="Plak hier"></textarea><div class="row"><button class="btn" id="go">Verder</button></div>');
+    $('go').onclick = function () {
+      var lines = $('pt').value.replace(/\r/g, '').split('\n').map(function (l) { return l.replace(/^[#*\s]+/, '').replace(/[*\s]+$/, ''); });
+      var title = '', mode = 'pre', ing = [], st = [], pre = [];
+      lines.forEach(function (l) {
+        if (!title) { if (l.trim()) title = l.trim(); return; }
+        var h = l.toLowerCase().replace(/[:\s]+$/, '');
+        if (/^ingredi[eë]nten$/.test(h)) { mode = 'ing'; return; }
+        if (/^(bereiding|bereidingswijze|werkwijze|instructies|stappen|zo maak je het)$/.test(h)) { mode = 'st'; return; }
+        (mode === 'ing' ? ing : mode === 'st' ? st : pre).push(mode === 'ing' ? l.replace(/^[-•]\s*/, '') : l);
+      });
+      var trim = function (a) { return a.join('\n').replace(/^\n+|\n+$/g, ''); };
+      var r = { title: title, ingredients: trim(ing), steps: trim(st), notes: trim(pre), source: 'Geplakt' };
+      if (!r.ingredients && !r.steps) { r.ingredients = trim(pre); r.notes = ''; }
+      editRecipe(r);
+    };
+  }
+
+  /* ---------- menu ---------- */
+  function renderMenu() {
+    var today = ymd(new Date());
+    var end = addDays(weekStart, 6);
+    var head = '<div class="nav"><button id="pw">‹</button><b>' + dayLabel(weekStart) + ' – ' + dayLabel(end) + '</b><button id="nw">›</button></div>';
+    var days = '';
+    for (var i = 0; i < 7; i++) {
+      var d = addDays(weekStart, i), k = ymd(d), m = S.menu[k];
+      days += '<button class="day' + (k === today ? ' today' : '') + '" data-d="' + k + '"><b>' + d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric' }) + '</b><span class="eten">' +
+        (m ? esc(m.title) : '<span class="muted">Nog niets gepland</span>') + '</span></button>';
+    }
+    var srv = S.settings.server;
+    view.innerHTML = head + days +
+      '<div class="row"><button class="btn ghost" id="shop">Boodschappenlijst deze week</button></div>' +
+      '<div class="row"><button class="btn" id="pub"' + (srv ? '' : ' disabled') + '>Zet menu voor Nils op Pandora</button></div>' +
+      (srv ? '<div class="row"><a class="btn ghost" style="text-align:center;line-height:52px;text-decoration:none" href="' + esc(safariLink()) + '">Lukt dat niet? Verstuur via Safari</a></div>' : '') +
+      (srv ? '<p class="muted">Gaat automatisch mee bij elke wijziging. Laatst gelukt: ' + esc(S.settings.lastPub || 'nog niet') + '</p>' : '<p class="hint warn">Nils kan het menu pas zien als Pandora klaar is. Vul dan bij Meer het serveradres in.</p>');
+    $('pw').onclick = function () { weekStart = addDays(weekStart, -7); renderMenu(); };
+    $('nw').onclick = function () { weekStart = addDays(weekStart, 7); renderMenu(); };
+    $('pub').onclick = function () { publish(true); };
+    $('shop').onclick = shopping;
+    view.querySelectorAll('.day').forEach(function (b) { b.onclick = function () { editDay(b.dataset.d); }; });
+  }
+
+  function editDay(k) {
+    var m = S.menu[k] || {};
+    var b = '<label>Zoek een recept</label><input id="ds" type="search" placeholder="Naam of ingrediënt" autocomplete="off"><div id="dl"></div>' +
+      '<label>Of vrije tekst (bv. uit eten, restjes, pizza)</label><input id="dt" value="' + (m.rid ? '' : esc(m.title)) + '">' +
+      '<div class="row"><button class="btn" id="dk">Opslaan</button><button class="btn danger" id="dc">Leeg maken</button></div>';
+    openSheet(dayLabel(parse(k)), b);
+    function lst() {
+      var w = norm($('ds').value).split(/\s+/).filter(Boolean);
+      var rs = S.recipes.filter(function (r) { var h = norm(r.title + ' ' + r.ingredients + ' ' + r.tags); return w.every(function (x) { return h.indexOf(x) >= 0; }); })
+        .sort(function (a, b) { return norm(a.title) < norm(b.title) ? -1 : 1; }).slice(0, 30);
+      $('dl').innerHTML = rs.map(function (r) { return '<button class="ride" data-id="' + r.id + '"><div class="l1"><span>' + esc(r.title) + '</span></div></button>'; }).join('') || '<p class="muted">Geen recepten gevonden</p>';
+    }
+    lst(); $('ds').oninput = lst;
+    $('dl').onclick = function (e) {
+      var x = e.target.closest('button'); if (!x) return;
+      var r = recipe(x.dataset.id); setDay(k, { rid: r.id, title: r.title }); closeSheet();
+    };
+    $('dk').onclick = function () { var t = $('dt').value.trim(); if (t) setDay(k, { title: t }); closeSheet(); };
+    $('dc').onclick = function () { setDay(k, null); closeSheet(); };
+  }
+  function setDay(k, v) { if (v) S.menu[k] = v; else delete S.menu[k]; save(); publish(false); }
+
+  function pickDay(r) {
+    var b = '';
+    for (var i = 0; i < 14; i++) {
+      var d = addDays(new Date(), i), k = ymd(d), m = S.menu[k];
+      b += '<button class="day" data-d="' + k + '"><b>' + d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric' }) + '</b><span class="eten">' + (m ? esc(m.title) : '<span class="muted">vrij</span>') + '</span></button>';
+    }
+    openSheet('Welke dag?', b);
+    sheet.querySelector('.sheetBody').onclick = function (e) {
+      var x = e.target.closest('button'); if (!x) return;
+      setDay(x.dataset.d, { rid: r.id, title: r.title });
+      tab = 'menu'; weekStart = monday(parse(x.dataset.d));
+      [].forEach.call($('tabs').children, function (t) { t.classList.toggle('on', t.dataset.tab === 'menu'); });
+      closeSheet(); toast('Op het menu gezet');
+    };
+  }
+
+  function shopping() {
+    var seen = {}, out = [];
+    for (var i = 0; i < 7; i++) {
+      var m = S.menu[ymd(addDays(weekStart, i))], r = m && m.rid && recipe(m.rid);
+      if (!r) continue;
+      out.push('— ' + r.title + ' —');
+      (r.ingredients || '').split('\n').forEach(function (l) { if (l.trim()) out.push('[ ] ' + l.trim()); });
+    }
+    var txt = out.join('\n') || 'Geen recepten op het menu deze week.';
+    openSheet('Boodschappen', '<p class="muted">Per recept; combineer zelf dubbele dingen. Kopieer en plak in je notitie-app.</p><textarea id="sh" rows="16">' + esc(txt) + '</textarea>');
+  }
+
+  /* ---------- Pandora ---------- */
+  function payload() {
+    var from = ymd(addDays(new Date(), -7)), days = {};
+    Object.keys(S.menu).forEach(function (k) {
+      if (k >= from) { var r = S.menu[k].rid && recipe(S.menu[k].rid); days[k] = { title: S.menu[k].title, time: r && r.time || '' }; }
+    });
+    return days;
+  }
+  function safariLink() {
+    var srv = (S.settings.server || '').replace(/\/+$/, '');
+    var b = btoa(unescape(encodeURIComponent(JSON.stringify({ days: payload() }))));
+    return srv + '/sync#' + b;
+  }
+  function publish(manual) {
+    var srv = (S.settings.server || '').replace(/\/+$/, '');
+    if (!srv) return;
+    var days = payload();
+    fetch(srv + '/api/menu', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days: days }) })
+      .then(function (res) { if (!res.ok) throw new Error(res.status); S.settings.lastPub = new Date().toLocaleString('nl-NL'); save(); if (manual) { toast('Menu staat op Pandora'); renderMenu(); } })
+      .catch(function () { toast('Direct versturen lukt niet. Gebruik de knop "Via Safari" bij Menu.'); if (tab === 'menu') renderMenu(); });
+  }
+
+  /* ---------- meer ---------- */
+  function renderMore() {
+    var srv = S.settings.server || '';
+    view.innerHTML =
+      '<div class="card"><b>Pandora (voor Nils)</b><label>Serveradres</label><input id="srv" placeholder="https://pandora.xxxx.ts.net" value="' + esc(srv) + '" autocapitalize="off" autocorrect="off">' +
+      '<div class="row"><button class="btn small" id="ssv">Opslaan</button></div>' +
+      (srv ? '<p class="muted">Nils opent: ' + esc(srv.replace(/\/+$/, '')) + '/menu</p>' : '') + '</div>' +
+      '<div class="card"><b>Categorieën</b><div id="cl"></div><div class="row"><input id="nc" placeholder="Nieuwe categorie"><button class="btn small" id="ac">Toevoegen</button></div></div>' +
+      '<div class="card"><b>Back-up</b><p class="muted">Recepten staan alleen op deze telefoon. Maak regelmatig een back-up en bewaar die in iCloud Drive.</p>' +
+      '<div class="row"><button class="btn ghost" id="ex">Back-up maken</button></div><div class="row"><button class="btn ghost" id="im">Back-up terugzetten</button></div><input type="file" id="fi" accept=".json" hidden></div>' +
+      '<p class="muted">Smakelijk ' + VER + '</p>';
+    $('ssv').onclick = function () { S.settings.server = $('srv').value.trim(); save(); toast('Opgeslagen'); renderMore(); };
+    function cl() {
+      $('cl').innerHTML = S.cats.map(function (c, i) { return '<div class="row" style="align-items:center"><span>' + esc(c) + '</span><button class="btn small danger" data-i="' + i + '" style="flex:none">Weg</button></div>'; }).join('');
+    }
+    cl();
+    $('cl').onclick = function (e) { var b = e.target.closest('button'); if (!b) return; S.cats.splice(+b.dataset.i, 1); save(); cl(); };
+    $('ac').onclick = function () { var v = $('nc').value.trim(); if (v && S.cats.indexOf(v) < 0) { S.cats.push(v); save(); renderMore(); } };
+    $('ex').onclick = function () {
+      var blob = new Blob([JSON.stringify(S)], { type: 'application/json' });
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'smakelijk-backup-' + ymd(new Date()) + '.json';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    $('im').onclick = function () { $('fi').click(); };
+    $('fi').onchange = function () {
+      var f = $('fi').files[0]; if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        try { var d = JSON.parse(rd.result); if (!d.recipes) throw 0; if (!confirm('Dit vervangt alles op deze telefoon door de back-up. Doorgaan?')) return; S = d; load; save(); S = load(); toast('Teruggezet'); renderMore(); }
+        catch (e) { toast('Dat is geen geldige back-up'); }
+      };
+      rd.readAsText(f);
+    };
+  }
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  render();
+})();
