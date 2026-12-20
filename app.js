@@ -1,7 +1,7 @@
 /* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
 (function () {
   'use strict';
-  var VER = '1.1.0';
+  var VER = '1.1.1';
   var KEY = 'smakelijk.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -245,7 +245,7 @@
     return days;
   }
   function safariLink() {
-    var srv = (S.settings.server || '').replace(/\/+$/, '');
+    var srv = (S.settings.fallback || 'http://100.109.42.53:8090').replace(/\/+$/, '');
     var b = btoa(unescape(encodeURIComponent(JSON.stringify({ days: payload() }))));
     return srv + '/sync#' + b;
   }
@@ -264,12 +264,13 @@
     view.innerHTML =
       '<div class="card"><b>Pandora (voor Nils)</b><label>Serveradres</label><input id="srv" placeholder="https://pandora.xxxx.ts.net" value="' + esc(srv) + '" autocapitalize="off" autocorrect="off">' +
       '<div class="row"><button class="btn small" id="ssv">Opslaan</button></div>' +
+      '<label>Reserveadres (zonder naam, voor "via Safari")</label><input id="fb" placeholder="http://100.109.42.53:8090" value="' + esc(S.settings.fallback || '') + '" autocapitalize="off" autocorrect="off">' +
       (srv ? '<p class="muted">Nils opent: ' + esc(srv.replace(/\/+$/, '')) + '/menu</p>' : '') + '</div>' +
       '<div class="card"><b>Categorieën</b><div id="cl"></div><div class="row"><input id="nc" placeholder="Nieuwe categorie"><button class="btn small" id="ac">Toevoegen</button></div></div>' +
       '<div class="card"><b>Back-up</b><p class="muted">Recepten staan alleen op deze telefoon. Maak regelmatig een back-up en bewaar die in iCloud Drive.</p>' +
       '<div class="row"><button class="btn ghost" id="ex">Back-up maken</button></div><div class="row"><button class="btn ghost" id="im">Back-up terugzetten</button></div><input type="file" id="fi" accept=".json" hidden></div>' +
       '<p class="muted">Smakelijk ' + VER + '</p>';
-    $('ssv').onclick = function () { S.settings.server = $('srv').value.trim(); save(); toast('Opgeslagen'); renderMore(); };
+    $('ssv').onclick = function () { S.settings.server = $('srv').value.trim(); S.settings.fallback = $('fb').value.trim(); save(); toast('Opgeslagen'); renderMore(); };
     function cl() {
       $('cl').innerHTML = S.cats.map(function (c, i) { return '<div class="row" style="align-items:center"><span>' + esc(c) + '</span><button class="btn small danger" data-i="' + i + '" style="flex:none">Weg</button></div>'; }).join('');
     }

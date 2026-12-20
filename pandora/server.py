@@ -66,5 +66,18 @@ class H(BaseHTTPRequestHandler):
             return self._send(400, '{}')
         json.dump({'days': days}, open(DATA, 'w')); self._send(200, '{"ok":true}')
 
+def run(addr):
+    import time
+    while True:
+        try:
+            ThreadingHTTPServer((addr, 8090), H).serve_forever()
+        except OSError:
+            time.sleep(10)  # Tailscale-adres nog niet klaar? Straks opnieuw proberen.
+
 if __name__ == '__main__':
-    ThreadingHTTPServer(('127.0.0.1', 8090), H).serve_forever()
+    import threading
+    # Alleen 127.0.0.1 (voor tailscale serve) en het Tailscale-adres. Niet het thuisnetwerk.
+    ts = os.environ.get('TAILSCALE_IP', '')
+    if ts:
+        threading.Thread(target=run, args=(ts,), daemon=True).start()
+    run('127.0.0.1')
