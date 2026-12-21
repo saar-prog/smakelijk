@@ -1,7 +1,7 @@
 /* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
 (function () {
   'use strict';
-  var VER = '1.1.1';
+  var VER = '1.2.0';
   var KEY = 'smakelijk.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -103,6 +103,7 @@
       (r.steps ? '<h3>Bereiding</h3><div class="card"><pre class="pre">' + esc(r.steps) + '</pre></div>' : '') +
       (r.notes ? '<h3>Notities</h3><div class="card"><pre class="pre">' + esc(r.notes) + '</pre></div>' : '') +
       '<div class="row"><button class="btn accent" id="tomenu">Op het menu zetten</button></div>' +
+      (r.ingredients ? '<div class="row"><button class="btn ghost" id="tobordje">📋 Kopieer voor Bordje (calorieën)</button></div>' : '') +
       '<div class="row"><button class="btn ghost" id="fav">' + (r.fav ? '★ Favoriet (tik om weg te halen)' : '☆ Maak favoriet') + '</button></div>' +
       '<div class="row"><button class="btn ghost" id="ed">Bewerken</button><button class="btn danger" id="del">Verwijderen</button></div>';
     openSheet('Recept', b);
@@ -110,6 +111,18 @@
     $('ed').onclick = function () { editRecipe(r); };
     $('del').onclick = function () { if (confirm('Dit recept verwijderen?')) { S.recipes = S.recipes.filter(function (x) { return x.id !== id; }); save(); closeSheet(); } };
     $('tomenu').onclick = function () { pickDay(r); };
+    if ($('tobordje')) $('tobordje').onclick = function () { copyForBordje(r); };
+  }
+
+  /* Bordje is een aparte app met eigen opslag; het klembord is de brug. */
+  function copyForBordje(r) {
+    var txt = 'Recept: ' + r.title + '\n' + (r.servings ? r.servings + ' porties\n' : '') + '\n' + r.ingredients;
+    function fallback() {
+      openSheet('Kopieer voor Bordje', '<p class="muted">Houd het vak ingedrukt, kies "Selecteer alles" en dan "Kopieer". Open daarna Bordje: Eigen > Recept van Smakelijk plakken.</p><textarea id="cb" rows="12">' + esc(txt) + '</textarea>');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { toast('Gekopieerd. Open Bordje > Eigen > Recept van Smakelijk plakken'); }, fallback);
+    } else fallback();
   }
 
   function editRecipe(r) {
