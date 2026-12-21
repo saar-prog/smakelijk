@@ -282,7 +282,12 @@
       '<div class="card"><b>Categorieën</b><div id="cl"></div><div class="row"><input id="nc" placeholder="Nieuwe categorie"><button class="btn small" id="ac">Toevoegen</button></div></div>' +
       '<div class="card"><b>Back-up</b><p class="muted">Recepten staan alleen op deze telefoon. Maak regelmatig een back-up en bewaar die in iCloud Drive.</p>' +
       '<div class="row"><button class="btn ghost" id="ex">Back-up maken</button></div><div class="row"><button class="btn ghost" id="im">Back-up terugzetten</button></div><input type="file" id="fi" accept=".json" hidden></div>' +
-      '<p class="muted">Smakelijk ' + VER + '</p>';
+      '<div class="card"><b>App bijwerken</b><p class="muted">Versie ' + VER + '. Mis je een nieuwe functie: tik hieronder. Je recepten blijven bewaard.</p><div class="row"><button class="btn ghost" id="upd">Nu bijwerken</button></div></div>';
+    $('upd').onclick = function () {
+      (window.caches ? caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }) : Promise.resolve())
+        .then(function () { return navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (x) { return x.unregister(); })); }) : null; })
+        .then(function () { location.reload(); });
+    };
     $('ssv').onclick = function () { S.settings.server = $('srv').value.trim(); S.settings.fallback = $('fb').value.trim(); save(); toast('Opgeslagen'); renderMore(); };
     function cl() {
       $('cl').innerHTML = S.cats.map(function (c, i) { return '<div class="row" style="align-items:center"><span>' + esc(c) + '</span><button class="btn small danger" data-i="' + i + '" style="flex:none">Weg</button></div>'; }).join('');
