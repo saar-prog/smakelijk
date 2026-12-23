@@ -1,7 +1,7 @@
 /* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
 (function () {
   'use strict';
-  var VER = '1.2.1';
+  var VER = '1.3.0';
   var KEY = 'smakelijk.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -17,6 +17,7 @@
     d.cats = d.cats || DEF_CATS.slice();
     d.menu = d.menu || {};
     d.settings = d.settings || {};
+    d.plan = d.plan || null; /* laatst geïmporteerd weekmenu: titel, opzet, voorbereiding, boodschappen */
     return d;
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Opslaan lukt niet (geheugen vol?)'); } }
@@ -98,7 +99,8 @@
   function showRecipe(id) {
     var r = recipe(id); if (!r) return;
     var meta = [(r.cats || []).join(', '), r.time ? r.time + ' min' : '', r.servings ? r.servings + ' personen' : '', r.source ? 'Bron: ' + esc(r.source) : ''].filter(Boolean).join(' · ');
-    var b = '<h2 style="margin:6px 0">' + esc(r.title) + '</h2><p class="muted">' + meta + '</p>' +
+    var mac = r.kcal ? '<p class="muted">Per portie: ' + [Math.round(r.kcal) + ' kcal', r.eiwit != null ? r.eiwit + ' g eiwit' : '', r.kh != null ? r.kh + ' g koolhydraten' : '', r.vet != null ? r.vet + ' g vet' : ''].filter(Boolean).join(' · ') + '</p>' : '';
+    var b = '<h2 style="margin:6px 0">' + esc(r.title) + '</h2><p class="muted">' + meta + '</p>' + mac +
       (r.ingredients ? '<h3>Ingrediënten</h3><div class="card"><pre class="pre">' + esc(r.ingredients) + '</pre></div>' : '') +
       (r.steps ? '<h3>Bereiding</h3><div class="card"><pre class="pre">' + esc(r.steps) + '</pre></div>' : '') +
       (r.notes ? '<h3>Notities</h3><div class="card"><pre class="pre">' + esc(r.notes) + '</pre></div>' : '') +
@@ -175,6 +177,117 @@
     };
   }
 
+
+  /* ---------- weekmenu importeren (JSON van Claude) ---------- */
+  var SOORT = [['ontbijt', 'Ontbijt'], ['lunch', 'Lunch'], ['avondeten', 'Avondeten'], ['tussendoor', 'Tussendoor']];
+  var SOORT_CAT = { ontbijt: 'Ontbijt', lunch: 'Lunch', avondeten: 'Hoofdgerecht', tussendoor: 'Snack' };
+  var INSTR = "Als ik om een weekmenu vraag, lever je twee dingen:\n\n1. Het leesbare menu zoals altijd (opzet, weekoverzicht, recepten, mealprep, boodschappenlijst). Als pdf of in de chat.\n2. Daarna ALTIJD één JSON-blok in een code-block, zodat ik het menu in één keer in mijn apps Smakelijk en Bordje kan plakken. Zet er niets anders in dan de JSON.\n\nRegels voor de JSON (formaat \"weekmenu-1\"):\n\n- Hoofdvelden: \"formaat\": \"weekmenu-1\", \"titel\", \"opzet\" (lijst korte punten), \"dagen\", \"recepten\", \"voorbereiding\" (lijst met \"wanneer\" en \"tekst\"), \"boodschappen\" (lijst met \"groep\" en \"items\").\n- Elke dag in \"dagen\" heeft \"datum\" (YYYY-MM-DD), \"maaltijden\", en optioneel \"notitie\" en \"nils\" (wat Nils die avond eet, als dat anders is dan mijn avondeten, bijvoorbeeld wanneer ik buiten de deur eet).\n- Elke maaltijd heeft \"soort\": precies één van \"ontbijt\", \"lunch\", \"avondeten\" of \"tussendoor\". Alles wat geen hoofdmaaltijd is (extra's, snacks, dessert, pudding, melk, fruit, wijn) is \"tussendoor\". Meerdere maaltijden van dezelfde soort mogen.\n- Elke maaltijd heeft \"naam\", \"kcal\" en \"eiwit\" (gram) voor MIJN portie. Geef ook \"kh\" en \"vet\" (gram) per maaltijd, zodat de dagtotalen kloppen. Laat een waarde weg als je het niet weet. Zet er nooit 0 voor onbekend.\n- Wijn of andere alcohol: voeg \"alcohol_g\" toe. Is een waarde een schatting, zet dan \"schatting\": true.\n- Maaltijden met een recept verwijzen met \"recept\": \"<sleutel>\" naar een recept in \"recepten\". Een recept dat meerdere dagen terugkomt (bijvoorbeeld de skyr-bowl) staat maar één keer in \"recepten\".\n- Een recept heeft \"sleutel\" (korte kleine letters met underscores), \"naam\", \"porties\" (voor hoeveel personen de hoeveelheden gelden), \"tijd\" (minuten), \"ingredienten\" (lijst; elke regel: hoeveelheid, eenheid, product, bijvoorbeeld \"200 g tofu\"), \"bereiding\" (lijst met stappen), \"notitie\", en per portie \"kcal\" en \"eiwit\" (en \"kh\" en \"vet\" als je ze weet).\n- Eet ik buiten de deur, maak dan een maaltijd met als naam \"Buiten de deur (richtbudget ~550 kcal)\" en \"schatting\": true.\n- Gebruik gewone Nederlandse productnamen en metrische hoeveelheden, zodat mijn apps de producten kunnen opzoeken.\n- Controleer dat de JSON geldig is (dubbele aanhalingstekens, geen komma achter het laatste item).\n\nZeg na de JSON in één zin dat ik hem in Smakelijk (Menu > Weekmenu plakken) en in Bordje (Meer > Weekmenu) kan plakken.";
+  function sumSlots(m) {
+    var t = { kcal: 0, eiwit: 0 };
+    (m.slots || []).forEach(function (s) { t.kcal += +s.kcal || 0; t.eiwit += +s.eiwit || 0; });
+    return t;
+  }
+  function parsePlan(text) {
+    var t = String(text || '').trim();
+    var i = t.indexOf('{'), j = t.lastIndexOf('}');
+    if (i < 0 || j <= i) throw new Error('Geen JSON gevonden');
+    var o = JSON.parse(t.slice(i, j + 1));
+    if (!o.dagen || !o.dagen.length) throw new Error('Geen dagen in het menu');
+    return o;
+  }
+  function importPlan(o) {
+    var byKey = {}, added = 0, reused = 0;
+    (o.recepten || []).forEach(function (rc) {
+      var title = String(rc.naam || '').trim(); if (!title) return;
+      var ex = S.recipes.filter(function (r) { return norm(r.title) === norm(title); })[0];
+      var isMine = ex && /^Weekmenu/.test(ex.source || '');
+      if (ex && !isMine) { byKey[rc.sleutel] = ex.id; reused++; return; }
+      var r = ex || { id: uid(), created: Date.now() };
+      r.title = title; r.source = 'Weekmenu: ' + (o.titel || '');
+      r.servings = rc.porties ? String(rc.porties) : ''; r.time = rc.tijd ? String(rc.tijd) : '';
+      r.ingredients = (rc.ingredienten || []).join('\n');
+      r.steps = (rc.bereiding || []).map(function (s, n) { return (n + 1) + '. ' + s; }).join('\n');
+      r.notes = rc.notitie || '';
+      r.kcal = rc.kcal; r.eiwit = rc.eiwit; r.kh = rc.kh; r.vet = rc.vet;
+      var cats = r.cats || [];
+      (o.dagen || []).forEach(function (d) { (d.maaltijden || []).forEach(function (m) { if (m.recept === rc.sleutel && SOORT_CAT[m.soort] && cats.indexOf(SOORT_CAT[m.soort]) < 0) cats.push(SOORT_CAT[m.soort]); }); });
+      r.cats = cats; cats.forEach(function (c) { if (S.cats.indexOf(c) < 0) S.cats.push(c); });
+      if (!ex) { S.recipes.push(r); added++; }
+      byKey[rc.sleutel] = r.id;
+    });
+    (o.dagen || []).forEach(function (d) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d.datum || '')) return;
+      var slots = (d.maaltijden || []).map(function (m) {
+        return { soort: m.soort, title: m.naam, rid: m.recept && byKey[m.recept] || '', kcal: m.kcal, eiwit: m.eiwit, kh: m.kh, vet: m.vet, alc: m.alcohol_g, est: !!m.schatting };
+      });
+      var din = slots.filter(function (s) { return s.soort === 'avondeten'; })[0];
+      var entry = { slots: slots, note: d.notitie || '', nils: d.nils || '', title: d.nils || (din ? din.title : 'Zie weekmenu'), rid: !d.nils && din && din.rid || '' };
+      if (!entry.rid) delete entry.rid;
+      S.menu[d.datum] = entry;
+    });
+    S.plan = { titel: o.titel || 'Weekmenu', opzet: o.opzet || [], voorbereiding: o.voorbereiding || [], boodschappen: o.boodschappen || [], van: (o.dagen[0] || {}).datum, tot: (o.dagen[o.dagen.length - 1] || {}).datum };
+    save(); publish(false);
+    return { added: added, reused: reused, days: o.dagen.length };
+  }
+  function planSheet() {
+    openSheet('Weekmenu plakken',
+      '<p class="muted">Plak de JSON die Claude bij je weekmenu levert (of kies het bestand). Bestaande dagen in die periode worden overschreven. Recepten worden bij Recepten gezet. Tik daarna in Bordje op Meer > Weekmenu en plak daar dezelfde tekst.</p>' +
+      '<textarea id="pj" rows="9" placeholder="Plak hier de JSON"></textarea>' +
+      '<div class="row"><button class="btn ghost" id="pjc">📋 Van klembord</button></div>' +
+      '<div class="row"><button class="btn ghost" id="pjf">Kies bestand (.json)</button></div><input type="file" id="pjfi" accept=".json,.txt" hidden>' +
+      '<div class="row"><button class="btn" id="pjgo">Importeren</button></div>');
+    function go(txt) {
+      var o, r;
+      try { o = parsePlan(txt); } catch (e) { toast('Dit is geen geldig weekmenu: ' + e.message); return; }
+      var over = o.dagen.filter(function (d) { return S.menu[d.datum]; }).length;
+      if (over && !confirm(over + ' dag(en) in deze periode staan al in je menu en worden vervangen. Doorgaan?')) return;
+      r = importPlan(o);
+      tab = 'menu'; weekStart = monday(parse(o.dagen[0].datum));
+      [].forEach.call($('tabs').children, function (t) { t.classList.toggle('on', t.dataset.tab === 'menu'); });
+      closeSheet(); toast(r.days + ' dagen, ' + r.added + ' nieuwe recepten');
+    }
+    $('pjgo').onclick = function () { go($('pj').value); };
+    $('pjc').onclick = function () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Plakken kan hier niet: plak zelf in het vak'); return; }
+      navigator.clipboard.readText().then(function (t) { if (!t) { toast('Het klembord is leeg'); return; } $('pj').value = t; go(t); }, function () { toast('Plakken niet toegestaan: plak zelf in het vak'); });
+    };
+    $('pjf').onclick = function () { $('pjfi').click(); };
+    $('pjfi').onchange = function () { var f = $('pjfi').files[0]; if (!f) return; var rd = new FileReader(); rd.onload = function () { $('pj').value = rd.result; go(rd.result); }; rd.readAsText(f); };
+  }
+  function dayView(k) {
+    var m = S.menu[k]; if (!m) return editDay(k);
+    var tot = sumSlots(m);
+    var b = '<p class="muted">' + (tot.kcal ? Math.round(tot.kcal) + ' kcal · ' + Math.round(tot.eiwit) + ' g eiwit (som van de onderdelen, schattingen inbegrepen)' : '') + '</p>' + (m.note ? '<div class="card">' + esc(m.note) + '</div>' : '');
+    SOORT.forEach(function (so) {
+      var ss = (m.slots || []).filter(function (s) { return s.soort === so[0]; });
+      if (!ss.length) return;
+      b += '<h3>' + so[1] + '</h3>';
+      ss.forEach(function (s) {
+        var mac = [s.kcal != null ? (s.est ? '~' : '') + Math.round(s.kcal) + ' kcal' : '', s.eiwit != null ? Math.round(s.eiwit * 10) / 10 + ' g eiwit' : ''].filter(Boolean).join(' · ');
+        b += '<button class="ride" data-id="' + esc(s.rid || '') + '"><div class="l1"><span>' + esc(s.title) + '</span></div><div class="l2">' + mac + '</div></button>';
+      });
+    });
+    b += '<div class="row"><button class="btn ghost" id="de">Avondeten aanpassen</button></div>';
+    openSheet(dayLabel(parse(k)), b);
+    sheet.querySelector('.sheetBody').onclick = function (e) {
+      var x = e.target.closest('button'); if (!x) return;
+      if (x.id === 'de') { editDay(k); return; }
+      if (x.dataset.id && recipe(x.dataset.id)) showRecipe(x.dataset.id);
+    };
+  }
+  function planInfo(what) {
+    var p = S.plan; if (!p) return;
+    var b = '';
+    if (what === 'prep') {
+      b = (p.opzet || []).length ? '<h3>Opzet</h3><div class="card"><pre class="pre">' + esc(p.opzet.map(function (x) { return '• ' + x; }).join('\n')) + '</pre></div>' : '';
+      b += '<h3>Voorbereiding</h3>' + (p.voorbereiding || []).map(function (v) { return '<div class="card"><b>' + esc(v.wanneer) + '</b><br>' + esc(v.tekst) + '</div>'; }).join('');
+      openSheet('Voorbereiding en tips', b);
+    } else {
+      var txt = (p.boodschappen || []).map(function (g) { return '— ' + g.groep + ' —\n' + (g.items || []).map(function (i) { return '[ ] ' + i; }).join('\n'); }).join('\n\n');
+      openSheet('Boodschappen weekmenu', '<p class="muted">Kopieer en plak in je notitie-app of bestel-app.</p><textarea id="sh" rows="18">' + esc(txt) + '</textarea>');
+    }
+  }
+
   /* ---------- menu ---------- */
   function renderMenu() {
     var today = ymd(new Date());
@@ -183,12 +296,15 @@
     var days = '';
     for (var i = 0; i < 7; i++) {
       var d = addDays(weekStart, i), k = ymd(d), m = S.menu[k];
+      var sm = m && m.slots && m.slots.length ? sumSlots(m) : null;
       days += '<button class="day' + (k === today ? ' today' : '') + '" data-d="' + k + '"><b>' + d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric' }) + '</b><span class="eten">' +
-        (m ? esc(m.title) : '<span class="muted">Nog niets gepland</span>') + '</span></button>';
+        (m ? esc(m.title) : '<span class="muted">Nog niets gepland</span>') + (sm && sm.kcal ? '<small class="muted" style="display:block;font-weight:400">' + Math.round(sm.kcal) + ' kcal · ' + Math.round(sm.eiwit) + ' g eiwit</small>' : '') + '</span></button>';
     }
     var srv = S.settings.server;
     view.innerHTML = head + days +
-      '<div class="row"><button class="btn ghost" id="shop">Boodschappenlijst deze week</button></div>' +
+      '<div class="row"><button class="btn accent" id="plan">Weekmenu plakken</button></div>' +
+      (S.plan ? '<div class="row"><button class="btn ghost" id="pinfo">Voorbereiding en tips (' + esc(S.plan.titel) + ')</button></div><div class="row"><button class="btn ghost" id="pshop">Boodschappenlijst van het weekmenu</button></div>' : '') +
+      '<div class="row"><button class="btn ghost" id="shop">Boodschappenlijst uit recepten deze week</button></div>' +
       '<div class="row"><button class="btn" id="pub"' + (srv ? '' : ' disabled') + '>Zet menu voor Nils op Pandora</button></div>' +
       (srv ? '<div class="row"><a class="btn ghost" style="text-align:center;line-height:52px;text-decoration:none" href="' + esc(safariLink()) + '">Lukt dat niet? Verstuur via Safari</a></div>' : '') +
       (srv ? '<p class="muted">Gaat automatisch mee bij elke wijziging. Laatst gelukt: ' + esc(S.settings.lastPub || 'nog niet') + '</p>' : '<p class="hint warn">Nils kan het menu pas zien als Pandora klaar is. Vul dan bij Meer het serveradres in.</p>');
@@ -196,7 +312,9 @@
     $('nw').onclick = function () { weekStart = addDays(weekStart, 7); renderMenu(); };
     $('pub').onclick = function () { publish(true); };
     $('shop').onclick = shopping;
-    view.querySelectorAll('.day').forEach(function (b) { b.onclick = function () { editDay(b.dataset.d); }; });
+    $('plan').onclick = planSheet;
+    if ($('pinfo')) { $('pinfo').onclick = function () { planInfo('prep'); }; $('pshop').onclick = function () { planInfo('shop'); }; }
+    view.querySelectorAll('.day').forEach(function (b) { b.onclick = function () { var mm = S.menu[b.dataset.d]; if (mm && mm.slots && mm.slots.length) dayView(b.dataset.d); else editDay(b.dataset.d); }; });
   }
 
   function editDay(k) {
@@ -214,9 +332,9 @@
     lst(); $('ds').oninput = lst;
     $('dl').onclick = function (e) {
       var x = e.target.closest('button'); if (!x) return;
-      var r = recipe(x.dataset.id); setDay(k, { rid: r.id, title: r.title }); closeSheet();
+      var r = recipe(x.dataset.id), old = S.menu[k] || {}; setDay(k, { rid: r.id, title: r.title, slots: old.slots, note: old.note }); closeSheet();
     };
-    $('dk').onclick = function () { var t = $('dt').value.trim(); if (t) setDay(k, { title: t }); closeSheet(); };
+    $('dk').onclick = function () { var t = $('dt').value.trim(), old = S.menu[k] || {}; if (t) setDay(k, { title: t, slots: old.slots, note: old.note }); closeSheet(); };
     $('dc').onclick = function () { setDay(k, null); closeSheet(); };
   }
   function setDay(k, v) { if (v) S.menu[k] = v; else delete S.menu[k]; save(); publish(false); }
@@ -279,10 +397,16 @@
       '<div class="row"><button class="btn small" id="ssv">Opslaan</button></div>' +
       '<label>Reserveadres (zonder naam, voor "via Safari")</label><input id="fb" placeholder="http://100.109.42.53:8090" value="' + esc(S.settings.fallback || '') + '" autocapitalize="off" autocorrect="off">' +
       (srv ? '<p class="muted">Nils opent: ' + esc(srv.replace(/\/+$/, '')) + '/menu</p>' : '') + '</div>' +
+      '<div class="card"><b>Weekmenu van Claude</b><p class="muted">Kopieer deze instructies naar Claude (in je project of je bericht). Claude levert dan bij elk weekmenu ook een stuk JSON dat je bij Menu > Weekmenu plakken in deze app zet, en bij Meer > Weekmenu in Bordje.</p><div class="row"><button class="btn ghost" id="cin">📋 Kopieer instructies voor Claude</button></div></div>' +
       '<div class="card"><b>Categorieën</b><div id="cl"></div><div class="row"><input id="nc" placeholder="Nieuwe categorie"><button class="btn small" id="ac">Toevoegen</button></div></div>' +
       '<div class="card"><b>Back-up</b><p class="muted">Recepten staan alleen op deze telefoon. Maak regelmatig een back-up en bewaar die in iCloud Drive.</p>' +
       '<div class="row"><button class="btn ghost" id="ex">Back-up maken</button></div><div class="row"><button class="btn ghost" id="im">Back-up terugzetten</button></div><input type="file" id="fi" accept=".json" hidden></div>' +
       '<div class="card"><b>App bijwerken</b><p class="muted">Versie ' + VER + '. Mis je een nieuwe functie: tik hieronder. Je recepten blijven bewaard.</p><div class="row"><button class="btn ghost" id="upd">Nu bijwerken</button></div></div>';
+    $('cin').onclick = function () {
+      var t = 'Instructies voor Claude: weekmenu voor Saar\n\n' + INSTR;
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { toast('Gekopieerd'); }, function () { openSheet('Instructies', '<textarea rows="16">' + esc(t) + '</textarea>'); });
+      else openSheet('Instructies', '<textarea rows="16">' + esc(t) + '</textarea>');
+    };
     $('upd').onclick = function () {
       (window.caches ? caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }) : Promise.resolve())
         .then(function () { return navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (x) { return x.unregister(); })); }) : null; })
