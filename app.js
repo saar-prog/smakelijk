@@ -1,7 +1,7 @@
 /* Smakelijk: eigen recepten (alleen op dit toestel) en een weekmenu dat naar Pandora gezet kan worden. */
 (function () {
   'use strict';
-  var VER = '1.3.0';
+  var VER = '1.3.1';
   var KEY = 'smakelijk.v1';
   var $ = function (id) { return document.getElementById(id); };
   var view = $('view'), sheet = $('sheet');
@@ -255,9 +255,9 @@
     $('pjfi').onchange = function () { var f = $('pjfi').files[0]; if (!f) return; var rd = new FileReader(); rd.onload = function () { $('pj').value = rd.result; go(rd.result); }; rd.readAsText(f); };
   }
   function dayView(k) {
-    var m = S.menu[k]; if (!m) return editDay(k);
-    var tot = sumSlots(m);
-    var b = '<p class="muted">' + (tot.kcal ? Math.round(tot.kcal) + ' kcal · ' + Math.round(tot.eiwit) + ' g eiwit (som van de onderdelen, schattingen inbegrepen)' : '') + '</p>' + (m.note ? '<div class="card">' + esc(m.note) + '</div>' : '');
+    var m = S.menu[k] || {};
+    var tot = sumSlots(m), nav = '<div class="nav"><button id="dprev" aria-label="Dag ervoor">‹</button><b>' + dayLabel(parse(k)) + '</b><button id="dnext" aria-label="Dag erna">›</button></div>';
+    var b = nav + (m.slots && m.slots.length ? '' : '<div class="empty"><p class="big">Nog niets gepland</p></div>') + '<p class="muted">' + (tot.kcal ? Math.round(tot.kcal) + ' kcal · ' + Math.round(tot.eiwit) + ' g eiwit (som van de onderdelen, schattingen inbegrepen)' : '') + '</p>' + (m.note ? '<div class="card">' + esc(m.note) + '</div>' : '');
     SOORT.forEach(function (so) {
       var ss = (m.slots || []).filter(function (s) { return s.soort === so[0]; });
       if (!ss.length) return;
@@ -267,10 +267,16 @@
         b += '<button class="ride" data-id="' + esc(s.rid || '') + '"><div class="l1"><span>' + esc(s.title) + '</span></div><div class="l2">' + mac + '</div></button>';
       });
     });
-    b += '<div class="row"><button class="btn ghost" id="de">Avondeten aanpassen</button></div>';
+    b += '<div class="row"><button class="btn ghost" id="de">' + (m.slots && m.slots.length ? 'Avondeten aanpassen' : 'Avondeten kiezen') + '</button></div>';
     openSheet(dayLabel(parse(k)), b);
-    sheet.querySelector('.sheetBody').onclick = function (e) {
+    var go = function (n) { dayView(ymd(addDays(parse(k), n))); };
+    var sb = sheet.querySelector('.sheetBody'), tx = 0, ty = 0;
+    sb.ontouchstart = function (e) { tx = e.touches[0].clientX; ty = e.touches[0].clientY; };
+    sb.ontouchend = function (e) { var dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; if (Math.abs(dx) > 70 && Math.abs(dy) < 45) go(dx < 0 ? 1 : -1); };
+    sb.onclick = function (e) {
       var x = e.target.closest('button'); if (!x) return;
+      if (x.id === 'dprev') { go(-1); return; }
+      if (x.id === 'dnext') { go(1); return; }
       if (x.id === 'de') { editDay(k); return; }
       if (x.dataset.id && recipe(x.dataset.id)) showRecipe(x.dataset.id);
     };
